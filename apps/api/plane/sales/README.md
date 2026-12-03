@@ -18,3 +18,11 @@ Setup prints both URLs and, when WEB_URL is set, adds them to the administrator'
 Start with an account, add its contacts, then create a deal for the service being sold. Assign an owner, amount in USD, next action and follow-up date. The dashboard totals open and won deal value separately and shows overdue or due-today follow-ups and activities. Open the account to see its contacts, deals and activity history together.
 
 Stage changes create dated history entries. Closing a deal requires an outcome note. Winning creates a delivery handoff task for the deal owner. Calls, emails, meetings and audits can be logged manually. Use the product board for feature ownership, priorities, target dates, discussion and release tracking.
+
+## Clients and products
+
+Use Products to maintain the catalog. A deal can include several products. The deal value is counted once in the sales pipeline. A won deal moves a prospect or former client into onboarding. Use Clients to manage onboarding, active and former relationships, or enter clients whose purchases predate the CRM.
+
+Each client record lists purchased products, contacts, deals and activities. Each product shows related deals and purchasing accounts. Members who also have access to Product Development can select a development module on a product and follow it to the team's work items. Private development links follow the product project's membership.
+
+The upgrade preserves earlier deals and their original service descriptions. Recorded services become catalog entries marked Unclassified and existing won accounts enter the client directory.

@@ -4,12 +4,15 @@
 
 from django import forms
 
-from .models import Account, Activity, Contact, Deal
+from .models import Account, Activity, Contact, Deal, Product
 
 
 class ScopedForm(forms.ModelForm):
     def __init__(self, *args, project_id, owners, **kwargs):
         super().__init__(*args, **kwargs)
+        for name in ("products", "existing_products"):
+            if name in self.fields:
+                self.fields[name].queryset = Product.objects.filter(project_id=project_id)
         if "account" in self.fields:
             self.fields["account"].queryset = Account.objects.filter(project_id=project_id)
         for name, model in (("contact", Contact), ("deal", Deal)):
@@ -36,10 +39,37 @@ class ScopedForm(forms.ModelForm):
         return data
 
 
+class ProductForm(ScopedForm):
+    def __init__(self, *args, modules, **kwargs):
+        super().__init__(*args, **kwargs)
+        if modules is None:
+            del self.fields["development_module"]
+        else:
+            self.fields["development_module"].queryset = modules
+
+    class Meta:
+        model = Product
+        fields = ["name", "status", "description", "development_module"]
+
+
 class AccountForm(ScopedForm):
+    def __init__(self, data=None, *args, **kwargs):
+        # Older account forms did not send a relationship field.
+        if data is not None and "relationship" not in data:
+            data = data.copy()
+            data["relationship"] = kwargs["instance"].relationship
+        super().__init__(data, *args, **kwargs)
+
+    def clean(self):
+        data = super().clean()
+        if data.get("relationship") == Account.Relationship.PROSPECT:
+            if data.get("existing_products") or (self.instance.pk and self.instance.deals.filter(stage="won").exists()):
+                self.add_error("relationship", "Choose a client status for an account with purchases.")
+        return data
+
     class Meta:
         model = Account
-        fields = ["name", "website", "source", "notes"]
+        fields = ["name", "relationship", "website", "source", "existing_products", "notes"]
 
 
 class ContactForm(ScopedForm):
@@ -49,6 +79,13 @@ class ContactForm(ScopedForm):
 
 
 class DealForm(ScopedForm):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if not self.instance.service:
+            del self.fields["service"]
+        else:
+            self.fields["service"].label = "Original service description"
+
     class Meta:
         model = Deal
         fields = [
@@ -56,6 +93,7 @@ class DealForm(ScopedForm):
             "account",
             "contact",
             "owner",
+            "products",
             "service",
             "stage",
             "value_usd",

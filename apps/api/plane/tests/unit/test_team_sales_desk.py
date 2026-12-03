@@ -95,3 +95,80 @@ def test_private_scope_and_link_validation(desk, workspace, create_user, client)
     ProjectMember.objects.filter(project=desk, member=create_user).update(role=20)
     WorkspaceMember.objects.filter(workspace=workspace, member=create_user).update(is_active=False)
     assert client.get(home).status_code == 403
+
+
+def test_client_and_product_lifecycle(desk, workspace, create_user, client):
+    from plane.db.models import Module
+    from plane.sales.models import Product
+
+    def path(route, *parts):
+        return reverse(route, args=[workspace.slug, *parts])
+
+    development = Project.objects.get(workspace=workspace, external_id="product")
+    module = Module.objects.create(project=development, workspace=workspace, name="Release scope")
+    product_fields = {"name": "Audit product", "status": "development", "development_module": module.pk}
+    assert client.post(path("sales-new", "products"), product_fields).status_code == 302
+    product = Product.objects.get(project=desk)
+    account = Account.objects.create(project=desk, name="Prospect account")
+    fields = {
+        "name": "First order",
+        "account": account.pk,
+        "owner": create_user.email,
+        "value_usd": "90",
+        "products": [product.pk],
+        "stage": "won",
+        "outcome_notes": "Deliver.",
+    }
+    assert client.post(path("sales-new", "deals"), fields).status_code == 302
+    account.refresh_from_db()
+    assert account.relationship == "onboarding"
+    assert account in client.get(path("sales-list", "clients")).context["records"]
+    page = client.get(path("sales-edit", "clients", account.pk))
+    assert product in dict(page.context["related"])["products"]
+    page = client.get(path("sales-edit", "products", product.pk))
+    assert account in dict(page.context["related"])["accounts"]
+    assert page.context["module"] == module
+    assert (
+        client.post(
+            path("sales-new", "clients"),
+            {"name": "Existing client", "relationship": "active", "existing_products": [product.pk]},
+        ).status_code
+        == 302
+    )
+    assert b"Existing client" in client.get(path("sales-edit", "products", product.pk)).content
+    foreign = Product.objects.create(name="Outside catalog", project=development)
+    fields["products"] = [foreign.pk]
+    assert "products" in client.post(path("sales-new", "deals"), fields).context["form"].errors
+    ProjectMember.objects.filter(project=development, member=create_user).update(is_active=False)
+    page = client.get(path("sales-edit", "products", product.pk))
+    assert b"Release scope" not in page.content
+    assert "development_module" not in page.context["form"].fields
+    product_fields["development_module"] = ""
+    assert client.post(path("sales-edit", "products", product.pk), product_fields).status_code == 302
+    product.refresh_from_db()
+    assert product.development_module_id == module.pk
+
+
+def test_backfill_old_sales(desk):
+    from importlib import import_module
+    from django.apps import apps
+    from django.db import connection
+    from plane.sales.models import Product
+
+    account = Account.objects.create(project=desk, name="Historical")
+    deal = Deal.objects.create(
+        account=account,
+        name="Prior purchase",
+        stage="won",
+        service=" Existing offer ",
+        value_usd=100,
+        owner="owner@example.org",
+    )
+    migrate = import_module("plane.sales.migrations.0002_clients_and_products").connect_existing_sales
+    with connection.schema_editor(atomic=False) as editor:
+        migrate(apps, editor)
+    account.refresh_from_db()
+    assert account.relationship == "client"
+    assert list(deal.products.all()) == [
+        Product.objects.get(project=desk, name="Existing offer", status="unclassified")
+    ]

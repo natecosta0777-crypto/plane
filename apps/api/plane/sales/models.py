@@ -6,7 +6,50 @@ from django.core.validators import MinValueValidator
 from django.db import models
 
 
+class Product(models.Model):
+    class Status(models.TextChoices):
+        UNCLASSIFIED = "unclassified", "Unclassified"
+        PLANNED = "planned", "Planned"
+        DEVELOPMENT = "development", "In development"
+        AVAILABLE = "available", "Available"
+        RETIRED = "retired", "Retired"
+
+    project = models.ForeignKey("db.Project", on_delete=models.CASCADE, editable=False)
+    name = models.CharField(max_length=200)
+    status = models.CharField(max_length=20, choices=Status.choices, default=Status.PLANNED)
+    description = models.TextField(blank=True)
+    development_module = models.ForeignKey(
+        "db.Module",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        help_text="Group features and releases in this Product Development module.",
+    )
+
+    class Meta:
+        ordering = ["name", "pk"]
+        constraints = [models.UniqueConstraint(fields=["project", "name"], name="sales_product_project_name")]
+
+    def __str__(self):
+        return self.name
+
+
 class Account(models.Model):
+    class Relationship(models.TextChoices):
+        PROSPECT = "prospect", "Prospect"
+        CLIENT = "client", "Client"
+        ONBOARDING = "onboarding", "Client · onboarding"
+        ACTIVE = "active", "Active client"
+        FORMER = "former", "Former client"
+
+    relationship = models.CharField(max_length=16, choices=Relationship.choices, default=Relationship.PROSPECT)
+    existing_products = models.ManyToManyField(
+        Product,
+        blank=True,
+        related_name="existing_accounts",
+        help_text="Products bought outside the deals recorded here. Won deals are included automatically.",
+    )
+
     # Project membership controls access to the entire account hierarchy.
     project = models.ForeignKey("db.Project", on_delete=models.CASCADE, editable=False)
     name = models.CharField(max_length=200)
@@ -49,6 +92,7 @@ class Deal(models.Model):
     owner = models.EmailField()
     stage = models.CharField(max_length=12, choices=Stage.choices, default=Stage.ASSIGNED)
     value_usd = models.DecimalField(max_digits=14, decimal_places=2, validators=[MinValueValidator(0)])
+    products = models.ManyToManyField(Product, blank=True, related_name="deals")
     service = models.CharField(max_length=150, blank=True)
     expected_close = models.DateField(blank=True, null=True)
     next_step = models.CharField(max_length=250, blank=True)
