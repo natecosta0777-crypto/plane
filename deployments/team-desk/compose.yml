@@ -1,0 +1,35 @@
+# Layer on deployments/cli/community/docker-compose.yml with --project-directory at the repository root.
+x-backend: &backend team-desk/backend:${SOURCE_REVISION:?Set SOURCE_REVISION}
+services:
+  web:
+    image: team-desk/web:${SOURCE_REVISION}
+    build: {context: ., dockerfile: apps/web/Dockerfile.web}
+  admin:
+    image: team-desk/admin:${SOURCE_REVISION}
+    build: {context: ., dockerfile: apps/admin/Dockerfile.admin}
+  space:
+    image: team-desk/space:${SOURCE_REVISION}
+    build: {context: ., dockerfile: apps/space/Dockerfile.space}
+  live:
+    image: team-desk/live:${SOURCE_REVISION}
+    build: {context: ., dockerfile: apps/live/Dockerfile.live}
+  api:
+    image: *backend
+    build: {context: apps/api, dockerfile: Dockerfile.api}
+    environment:
+      ENABLE_SIGNUP: "0"
+  worker:
+    image: *backend
+  beat-worker:
+    image: *backend
+  migrator:
+    image: *backend
+  proxy:
+    image: team-desk/proxy:${SOURCE_REVISION}
+    build: {context: apps/proxy, dockerfile: Dockerfile.ce}
+    ports: !override
+      - "${PLANE_BIND_ADDRESS:-127.0.0.1}:80:80"
+      - "${PLANE_BIND_ADDRESS:-127.0.0.1}:443:443"
+    environment:
+      SITE_ADDRESS: "${PLANE_SITE_ADDRESS:-:80}"
+      TRUSTED_PROXIES: private_ranges
