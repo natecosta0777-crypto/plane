@@ -7,10 +7,13 @@
 <header><strong>Sales desk</strong><nav aria-label="Sales navigation">
 <a href="{% url 'sales-home' slug %}">Pipeline</a>
 {% for section_name in sections %}<a href="{% url 'sales-list' slug section_name %}">{{ section_name|capfirst }}</a>{% endfor %}
+{% if board %}<a href="/{{ slug }}/projects/{{ board.project_id }}/views/{{ board.pk }}">Product development</a>{% endif %}
 <a href="/{{ slug }}/projects/">Plane projects</a></nav></header>
 <main>
 {% if section == "overview" %}
-<h1>Sales pipeline</h1><div class="metrics"><div>Open pipeline · USD<b>${{ pipeline|floatformat:2 }}</b></div><div>Closed won · USD<b>${{ won|floatformat:2 }}</b></div></div>
+<h1>Sales pipeline</h1><div class="metrics">
+<div><a href="{% url 'sales-list' slug 'clients' %}">Current clients</a><b>{{ current_clients }}</b></div>
+<div><a href="{% url 'sales-list' slug 'products' %}">Catalog products</a><b>{{ product_count }}</b></div><div>Open pipeline · USD<b>${{ pipeline|floatformat:2 }}</b></div><div>Closed won · USD<b>${{ won|floatformat:2 }}</b></div></div>
 <h2>Deals by stage</h2><div class="actions"><a href="{% url 'sales-new' slug 'deals' %}">Add deal</a><a href="{% url 'sales-new' slug 'activities' %}">Log activity</a></div>
 <div class="board">{% for stage, cards in stages %}<section class="lane"><h3>{{ stage }}</h3>{% for deal in cards %}<article><a href="{% url 'sales-edit' slug 'deals' deal.pk %}">{{ deal.name }}</a><small>{{ deal.account.name }} · ${{ deal.value_usd }}</small><small>{{ deal.owner }}</small></article>{% empty %}<small>No deals</small>{% endfor %}</section>{% endfor %}</div>
 <div class="queues"><section><h2>Follow-ups due</h2><ul>{% for deal in followups %}<li><a href="{% url 'sales-edit' slug 'deals' deal.pk %}">{{ deal.name }}</a> · {{ deal.next_step }} · {{ deal.follow_up }}</li>{% empty %}<li>No deals due for follow-up.</li>{% endfor %}</ul></section>
@@ -21,10 +24,13 @@
 {% else %}
 <h1>{{ section|capfirst }}</h1><div class="actions"><form method="get"><input name="q" aria-label="Search by name" placeholder="Search by name" value="{{ query }}"> <button>Search</button></form>
 <a class="button" href="{% url 'sales-new' slug section %}">Add {{ record_type }}</a></div>
-<div class="table"><table><thead><tr><th>Name</th>{% if section == "accounts" %}<th>Website</th><th>Source</th>{% else %}<th>Account</th>{% if section == "deals" %}<th>Stage</th><th>USD</th><th>Owner</th>{% elif section == "contacts" %}<th>Email</th><th>Phone</th>{% else %}<th>Due</th><th>Status</th>{% endif %}{% endif %}</tr></thead>
+<div class="table"><table><thead><tr><th>Name</th>{% if section == "products" %}<th>Product status</th>
+{% elif section == "accounts" or section == "clients" %}<th>Relationship</th><th>Website</th><th>Source</th>{% else %}<th>Account</th>{% if section == "deals" %}<th>Products</th><th>Stage</th><th>USD</th><th>Owner</th>{% elif section == "contacts" %}<th>Email</th><th>Phone</th>{% else %}<th>Due</th><th>Status</th>{% endif %}{% endif %}</tr></thead>
 <tbody>{% for row in records %}<tr><td><a href="{% url 'sales-edit' slug section row.pk %}">{{ row.name|default:row }}</a></td>
-{% if section == "accounts" %}<td>{{ row.website }}</td><td>{{ row.source }}</td>{% else %}<td><a href="{% url 'sales-edit' slug 'accounts' row.account_id %}">{{ row.account.name }}</a></td>
-{% if section == "deals" %}<td>{{ row.get_stage_display }}</td><td>{{ row.value_usd }}</td><td>{{ row.owner }}</td>{% elif section == "contacts" %}<td>{{ row.email }}</td><td>{{ row.phone }}</td>{% else %}<td>{{ row.due }}</td><td>{{ row.completed|yesno:"Done,Open" }}</td>{% endif %}{% endif %}</tr>{% empty %}<tr><td colspan="5">No matching records.</td></tr>{% endfor %}</tbody></table></div>
+{% if section == "products" %}<td>{{ row.get_status_display }}</td>
+{% elif section == "accounts" or section == "clients" %}<td>{{ row.get_relationship_display }}</td><td>{{ row.website }}</td><td>{{ row.source }}</td>{% else %}<td><a href="{% url 'sales-edit' slug 'accounts' row.account_id %}">{{ row.account.name }}</a></td>
+{% if section == "deals" %}<td>{% for product in row.products.all %}<a href="{% url 'sales-edit' slug 'products' product.pk %}">{{ product.name }}</a>{% if not forloop.last %}, {% endif %}{% empty %}—{% endfor %}</td><td>{{ row.get_stage_display }}</td><td>{{ row.value_usd }}</td><td>{{ row.owner }}</td>{% elif section == "contacts" %}<td>{{ row.email }}</td><td>{{ row.phone }}</td>{% else %}<td>{{ row.due }}</td><td>{{ row.completed|yesno:"Done,Open" }}</td>{% endif %}{% endif %}</tr>{% empty %}<tr><td colspan="5">No matching records.</td></tr>{% endfor %}</tbody></table></div>
 {% endif %}
-{% if related %}<h2>Account history</h2>{% for kind, rows in related %}<h3>{{ kind|capfirst }}</h3><ul>{% for row in rows %}<li><a href="{% url 'sales-edit' slug kind row.pk %}">{{ row }}</a></li>{% empty %}<li>None recorded.</li>{% endfor %}</ul>{% endfor %}{% endif %}
+{% if module %}<p><a href="/{{ slug }}/projects/{{ module.project_id }}/modules/{{ module.pk }}">Open {{ module.name }} in Product Development</a></p>{% endif %}
+{% if related %}<h2>{% if section == "products" %}Product sales{% else %}Account history{% endif %}</h2>{% for kind, rows in related %}<h3>{% if section == "products" and kind == "accounts" %}Purchasing accounts{% else %}{{ kind|capfirst }}{% endif %}</h3><ul>{% for row in rows %}<li><a href="{% url 'sales-edit' slug kind row.pk %}">{{ row }}</a></li>{% empty %}<li>None recorded.</li>{% endfor %}</ul>{% endfor %}{% endif %}
 </main></body></html>
