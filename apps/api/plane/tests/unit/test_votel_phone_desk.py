@@ -214,3 +214,12 @@ def test_sip_provider_id_round_trip(team, client):
     assert report(client, call_id=call_id, outcome="missed").status_code == 200
     assert Activity.objects.filter(kind="Call").count() == 1
     assert client.post(url, {"call_id": []}, content_type="application/json", **READ).status_code == 400
+
+
+@pytest.mark.parametrize("value,expected", [("false", False), ("true", True)])
+def test_interpolated_consent_keeps_its_boolean_meaning(team, client, value, expected):
+    response = report(client, call_id="flat-webhook", outcome="incomplete", phone="+12025550111", follow_up=value)
+    assert response.status_code == 201
+    assert Activity.objects.filter(subject="Follow up with caller").exists() is expected
+    assert Activity.objects.filter(subject="Review inbound call internally").exists() is not expected
+    assert Activity.objects.get(kind="Call").notes.endswith("Yes" if expected else "No")
