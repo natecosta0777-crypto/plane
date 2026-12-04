@@ -24,7 +24,7 @@ from .models import Account, Activity, Contact, Deal, PhoneCall, PhoneSeat
 from .views import SOURCE, accessible_members
 
 E164 = re.compile(r"\+[1-9][0-9]{7,14}\Z")
-CALL_ID = re.compile(r"(?!.*\{\{)(?!.*\}\})[!-~]{1,512}\Z")
+CALL_ID = re.compile(r"\A(?!.*\{\{)(?!.*\}\})[!-~]{1,512}\Z")
 
 
 def configured_project(lock=False):
