@@ -128,7 +128,7 @@ class PhoneSeat(models.Model):
 
 class PhoneCall(models.Model):
     project = models.ForeignKey("db.Project", on_delete=models.CASCADE)
-    call_id = models.CharField(max_length=160)
+    call_id = models.CharField(max_length=512)
     seat = models.ForeignKey(PhoneSeat, null=True, on_delete=models.SET_NULL)
     activity = models.OneToOneField(Activity, null=True, on_delete=models.PROTECT)
     routed_at = models.DateTimeField(null=True)

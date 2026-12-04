@@ -200,3 +200,17 @@ def test_concurrent_delivery_creates_one_call_activity(team):
     assert sorted(status for status, _ in replies) == [200, 201]
     assert len({activity for _, activity in replies}) == 1
     assert Activity.objects.count() == 2
+
+
+def test_sip_provider_id_round_trip(team, client):
+    url = reverse("votel-availability")
+    call_id = "Scalz+" + "a" * 200 + "/12@voice.example.org"
+    assert client.post(url, {"call_id": call_id}, content_type="application/json", **READ).json() == {
+        "available": False
+    }
+    assert route(client, call_id) == {"available": False}
+    assert report(client, call_id=call_id, outcome="missed").status_code == 201
+    assert PhoneCall.objects.get().call_id == call_id
+    assert report(client, call_id=call_id, outcome="missed").status_code == 200
+    assert Activity.objects.filter(kind="Call").count() == 1
+    assert client.post(url, {"call_id": []}, content_type="application/json", **READ).status_code == 400

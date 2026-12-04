@@ -17,14 +17,14 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 from django.views.decorators.cache import never_cache
 from django.views.decorators.csrf import csrf_exempt, csrf_protect
-from django.views.decorators.http import require_GET, require_http_methods, require_POST
+from django.views.decorators.http import require_http_methods, require_POST
 
 from plane.db.models import Project, WorkspaceMember
 from .models import Account, Activity, Contact, Deal, PhoneCall, PhoneSeat
 from .views import SOURCE, accessible_members
 
 E164 = re.compile(r"\+[1-9][0-9]{7,14}\Z")
-CALL_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,159}\Z")
+CALL_ID = re.compile(r"(?!.*\{\{)(?!.*\}\})[!-~]{1,512}\Z")
 
 
 def configured_project(lock=False):
@@ -132,14 +132,33 @@ def phone_desk(request):
     )
 
 
+def json_object(request):
+    if request.content_type != "application/json":
+        return JsonResponse({"error": "Expected application/json"}, status=415)
+    try:
+        body = request.read(32769)
+        if len(body) > 32768:
+            return JsonResponse({"error": "Payload too large"}, status=413)
+        payload = json.loads(body)
+    except (ValueError, UnicodeError, RecursionError):
+        return JsonResponse({"error": "Invalid JSON"}, status=400)
+    if not isinstance(payload, dict):
+        return JsonResponse({"error": "Expected a JSON object"}, status=400)
+    return payload
+
+
 @never_cache
-@require_GET
+@csrf_exempt
+@require_http_methods(["GET", "POST"])
 @transaction.atomic
 def availability(request):
     if not has_token(request, "VOTEL_ROUTING_TOKEN"):
         return JsonResponse({"available": False}, status=401)
-    call_id = request.GET.get("call_id", "")
-    if not CALL_ID.fullmatch(call_id):
+    params = json_object(request) if request.method == "POST" else request.GET
+    if isinstance(params, JsonResponse):
+        return params
+    call_id = params.get("call_id", "")
+    if not isinstance(call_id, str) or not CALL_ID.fullmatch(call_id):
         return JsonResponse({"available": False}, status=400)
     project = configured_project(lock=True)
     if not project:
@@ -171,7 +190,7 @@ def availability(request):
 
 
 class CallReport(forms.Form):
-    call_id = forms.RegexField(CALL_ID, max_length=160)
+    call_id = forms.RegexField(CALL_ID, max_length=512, strip=False)
     outcome = forms.ChoiceField(
         choices=[(s, s) for s in ("qualified", "incomplete", "transferred", "missed", "non_sales")]
     )
@@ -195,17 +214,11 @@ class CallReport(forms.Form):
 def receive_call(request):
     if not has_token(request, "VOTEL_INTAKE_TOKEN"):
         return JsonResponse({"error": "Unauthorized"}, status=401)
-    if request.content_type != "application/json":
-        return JsonResponse({"error": "Expected application/json"}, status=415)
-    try:
-        body = request.read(32769)
-        if len(body) > 32768:
-            return JsonResponse({"error": "Report too large"}, status=413)
-        payload = json.loads(body)
-    except (ValueError, UnicodeError, RecursionError):
-        return JsonResponse({"error": "Invalid JSON"}, status=400)
-    if not isinstance(payload, dict) or type(payload.get("follow_up", False)) is not bool:
-        return JsonResponse({"error": "Invalid report or follow_up flag"}, status=400)
+    payload = json_object(request)
+    if isinstance(payload, JsonResponse):
+        return payload
+    if type(payload.get("follow_up", False)) is not bool:
+        return JsonResponse({"error": "Invalid follow_up flag"}, status=400)
     form = CallReport(payload)
     if any(not isinstance(payload.get(key, ""), str) for key in form.fields) or not form.is_valid():
         return JsonResponse({"error": "Invalid call fields", "fields": list(form.errors)}, status=400)
@@ -233,7 +246,7 @@ def receive_call(request):
     )
     account, _ = Account.objects.get_or_create(
         project=project,
-        name=data["company"] or f"Inbound call {call.call_id}",
+        name=data["company"] or f"Unidentified inbound call {call.pk}",
         defaults={"source": "Votel inbound"},
     )
     notes = "\n".join(f"{k.replace('_', ' ').title()}: {v}" for k, v in data.items() if v)
