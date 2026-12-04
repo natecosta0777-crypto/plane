@@ -2,6 +2,8 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # See the LICENSE file for details.
 
+import os
+
 from django.core.exceptions import PermissionDenied
 from django.http import Http404
 from django.db import IntegrityError, transaction
@@ -58,7 +60,7 @@ def desk(request, slug, section="overview", pk=None, edit=False):
         development is not None and accessible_members(development).filter(member=request.user).exists()
     )
     today = timezone.localdate()
-    context = {"slug": slug, "section": section, "sections": list(FORMS)}
+    context = {"slug": slug, "section": section, "sections": list(FORMS), "phone_desk_enabled": slug == os.environ.get("VOTEL_WORKSPACE_SLUG")}
     if can_see_development:
         context["board"] = IssueView.objects.filter(
             project=development, name="Product board", access=1, archived_at__isnull=True

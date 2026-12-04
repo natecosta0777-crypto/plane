@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Phone desk · Sales desk</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f5f6f3;color:#182f28;font:16px/1.5 system-ui,sans-serif}header{padding:14px 5%;background:#163a30}header a{color:white}main{max-width:740px;margin:auto;padding:24px 16px}h1,h2{font-family:Georgia,serif;font-weight:500}section,details{background:white;border:1px solid #cedbd2;border-radius:8px;padding:16px;margin:16px 0}button,select,input{font:inherit;padding:7px 10px;max-width:100%}button{background:#195840;border:0;border-radius:5px;color:white;cursor:pointer}button:disabled{background:#657069;cursor:default}table{border-collapse:collapse;width:100%}td,th{text-align:left;padding:9px 5px;border-bottom:1px solid #dde5df}.on{color:#136541;font-weight:650}small{color:#4b6154}label{display:block;margin:8px 0}a{color:#126849}
+</style></head><body>
+<header>{% if sales_member %}<a href="{% url 'sales-home' slug %}">Sales desk</a>{% else %}<a href="/{{ slug }}/">Workspace</a>{% endif %}</header>
+<main><h1>Phone desk</h1>
+<section><h2>My forwarding</h2>
+<form method="post">{% csrf_token %}
+{% if my_until %}<p><strong>On</strong> until <time datetime="{{ my_until|date:'c' }}">{{ my_until|date:"M j, H:i T" }}</time>.</p>
+<button name="action" value="off">Turn my forwarding off</button>
+{% else %}<p><strong>Off.</strong> {% if not enabled %}A Sales Desk administrator can assign your forwarding number below.{% endif %}</p>
+<label>Shift length <select name="hours"><option value="1">1 hour</option><option value="2">2 hours</option><option value="4" selected>4 hours</option><option value="8">8 hours</option></select></label>
+<button name="action" value="on" {% if not enabled %}disabled{% endif %}>Turn my forwarding on</button>{% endif %}
+</form></section>
+<section id="team-status"><h2>Team availability</h2>
+<table><thead><tr><th>Team member</th><th>Forwarding</th></tr></thead><tbody>
+{% for rep in roster %}<tr><td>{{ rep.label }}</td><td>{% if rep.until %}<span class="on">On</span> until <time datetime="{{ rep.until|date:'c' }}">{{ rep.until|date:"H:i T" }}</time>{% else %}Off{% endif %}</td></tr>{% endfor %}
+</tbody></table><p><small>Updated <time datetime="{{ now|date:'c' }}">{{ now|date:"H:i:s T" }}</time>. <span id="freshness">Refreshes every 20 seconds.</span> <a href="{% url 'votel-desk' %}">Refresh now</a></small></p>
+<p>Calls rotate among available teammates. When everyone is off, the AI qualifies the caller.</p></section>
+{% if admin %}<details><summary>Manage forwarding destinations</summary>
+<form method="post">{% csrf_token %}<label>Team member <select name="member">{% for rep in roster %}<option value="{{ rep.id }}">{{ rep.label }}</option>{% endfor %}</select></label>
+<label>Verified forwarding number with country code <input name="phone" type="tel" placeholder="+1…" pattern="\+[1-9][0-9]{7,14}"></label>
+<p><small>Saving turns this member off until they start their next shift. An empty number removes their destination.</small></p><button name="action" value="provision">Save destination</button>
+</form></details>{% endif %}</main>
+<script>
+function localizeTimes(root) {
+  for (const time of root.querySelectorAll('time')) {
+    time.textContent = new Date(time.dateTime).toLocaleString(undefined, {hour:'numeric',minute:'2-digit',timeZoneName:'short'});
+  }
+}
+localizeTimes(document);
+let refreshing = false;
+async function refreshRoster() {
+  if (document.hidden || refreshing) return;
+  refreshing = true;
+  try {
+    const response = await fetch(location.href, {cache:'no-store', credentials:'same-origin'});
+    if (response.status === 403) { location.reload(); return; }
+    if (!response.ok) throw new Error();
+    const page = new DOMParser().parseFromString(await response.text(), 'text/html');
+    const roster = page.getElementById('team-status');
+    if (!roster) throw new Error();
+    localizeTimes(roster);
+    document.getElementById('team-status').replaceWith(roster);
+    const mine = document.querySelector('section time');
+    const mySection = document.querySelector('main > section');
+    if (mine && mySection.contains(mine) && new Date(mine.dateTime) <= new Date()) location.reload();
+  } catch {
+    document.getElementById('freshness').textContent = 'Refresh failed. Showing the last known status.';
+  } finally {
+    refreshing = false;
+  }
+}
+setInterval(refreshRoster, 20000);
+document.addEventListener('visibilitychange', refreshRoster);
+</script></body></html>
