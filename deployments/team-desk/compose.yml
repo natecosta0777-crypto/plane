@@ -18,6 +18,10 @@ services:
     build: {context: apps/api, dockerfile: Dockerfile.api}
     environment:
       ENABLE_SIGNUP: "0"
+      VOTEL_WORKSPACE_SLUG: "${VOTEL_WORKSPACE_SLUG:-}"
+      VOTEL_STAFF_DOMAIN: "${VOTEL_STAFF_DOMAIN:-}"
+      VOTEL_ROUTING_TOKEN: "${VOTEL_ROUTING_TOKEN:-}"
+      VOTEL_INTAKE_TOKEN: "${VOTEL_INTAKE_TOKEN:-}"
   worker:
     image: *backend
   beat-worker:

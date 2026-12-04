@@ -8,6 +8,7 @@
 <a href="{% url 'sales-home' slug %}">Pipeline</a>
 {% for section_name in sections %}<a href="{% url 'sales-list' slug section_name %}">{{ section_name|capfirst }}</a>{% endfor %}
 {% if board %}<a href="/{{ slug }}/projects/{{ board.project_id }}/views/{{ board.pk }}">Product development</a>{% endif %}
+{% if phone_desk_enabled %}<a href="{% url 'votel-desk' %}">Phone desk</a>{% endif %}
 <a href="/{{ slug }}/projects/">Plane projects</a></nav></header>
 <main>
 {% if section == "overview" %}

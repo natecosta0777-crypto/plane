@@ -117,3 +117,21 @@ class Activity(models.Model):
 
     def __str__(self):
         return self.subject
+
+
+class PhoneSeat(models.Model):
+    membership = models.OneToOneField("db.WorkspaceMember", on_delete=models.CASCADE, related_name="phone_seat")
+    phone = models.CharField(max_length=16, blank=True)
+    available_until = models.DateTimeField(null=True, blank=True)
+    last_offered = models.DateTimeField(null=True, blank=True)
+
+
+class PhoneCall(models.Model):
+    project = models.ForeignKey("db.Project", on_delete=models.CASCADE)
+    call_id = models.CharField(max_length=160)
+    seat = models.ForeignKey(PhoneSeat, null=True, on_delete=models.SET_NULL)
+    activity = models.OneToOneField(Activity, null=True, on_delete=models.PROTECT)
+    routed_at = models.DateTimeField(null=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["project", "call_id"], name="sales_phone_project_call")]
