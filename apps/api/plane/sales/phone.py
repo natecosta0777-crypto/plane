@@ -217,7 +217,11 @@ def receive_call(request):
     payload = json_object(request)
     if isinstance(payload, JsonResponse):
         return payload
-    if type(payload.get("follow_up", False)) is not bool:
+    consent = payload.get("follow_up", False)
+    # Votel's flat key/value webhook can serialize an interpolated boolean as text.
+    if isinstance(consent, str) and consent in ("true", "false"):
+        consent = consent == "true"
+    if type(consent) is not bool:
         return JsonResponse({"error": "Invalid follow_up flag"}, status=400)
     form = CallReport(payload)
     if any(not isinstance(payload.get(key, ""), str) for key in form.fields) or not form.is_valid():
@@ -238,7 +242,7 @@ def receive_call(request):
         return JsonResponse({"error": "Sales Desk has no active owner"}, status=503)
     owner_email = owner.member.email
     today = timezone.localdate()
-    follow_up = payload.get("follow_up", False) and bool(data["phone"] or data["email"])
+    follow_up = consent and bool(data["phone"] or data["email"])
     qualified = (
         data["outcome"] == "qualified"
         and follow_up
@@ -250,7 +254,7 @@ def receive_call(request):
         defaults={"source": "Votel inbound"},
     )
     notes = "\n".join(f"{k.replace('_', ' ').title()}: {v}" for k, v in data.items() if v)
-    notes += "\nFollow-up requested: " + ("Yes" if payload.get("follow_up") else "No")
+    notes += "\nFollow-up requested: " + ("Yes" if consent else "No")
     deal = None
     if qualified:
         contacts = Contact.objects.filter(account=account)
