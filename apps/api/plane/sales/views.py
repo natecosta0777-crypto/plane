@@ -3,6 +3,7 @@
 # See the LICENSE file for details.
 
 import os
+from datetime import timedelta
 
 from django.core.exceptions import PermissionDenied
 from django.http import Http404
@@ -15,8 +16,18 @@ from django.views.decorators.http import require_http_methods
 
 from plane.db.models import IssueView, Module, Project, ProjectMember, WorkspaceMember
 
-from .forms import AccountForm, ActivityForm, ContactForm, DealForm, ProductForm
-from .models import Account, Activity, Contact, Deal, Product
+from .forms import (
+    AccountForm,
+    ActivityForm,
+    ContactForm,
+    DealForm,
+    DeliverableForm,
+    DeliveryForm,
+    OrderForm,
+    OrderLineFormSet,
+    ProductForm,
+)
+from .models import Account, Activity, Contact, Deal, Deliverable, Delivery, Order, OrderLine, Product
 
 SOURCE = "team-sales-and-product"
 FORMS = {
@@ -25,8 +36,12 @@ FORMS = {
     "accounts": AccountForm,
     "contacts": ContactForm,
     "deals": DealForm,
+    "orders": OrderForm,
+    "deliveries": DeliveryForm,
+    "deliverables": DeliverableForm,
     "activities": ActivityForm,
 }
+UPSELL_AFTER = timedelta(days=30)
 
 
 def accessible_members(project):
@@ -51,6 +66,9 @@ def desk(request, slug, section="overview", pk=None, edit=False):
     accounts = Account.objects.filter(project_id=project.pk)
     deals = Deal.objects.filter(account__in=accounts).select_related("account", "contact")
     activities = Activity.objects.filter(account__in=accounts).select_related("account", "deal")
+    orders = Order.objects.filter(account__in=accounts).select_related("account", "deal")
+    deliveries = Delivery.objects.filter(account__in=accounts).select_related("account", "order")
+    deliverables = Deliverable.objects.filter(delivery__in=deliveries).select_related("delivery__account")
     clients = accounts.exclude(relationship=Account.Relationship.PROSPECT)
     products = Product.objects.filter(project=project)
     development = Project.objects.filter(
@@ -60,21 +78,34 @@ def desk(request, slug, section="overview", pk=None, edit=False):
         development is not None and accessible_members(development).filter(member=request.user).exists()
     )
     today = timezone.localdate()
-    context = {"slug": slug, "section": section, "sections": list(FORMS), "phone_desk_enabled": slug == os.environ.get("VOTEL_WORKSPACE_SLUG")}
+    context = {
+        "slug": slug,
+        "section": section,
+        "sections": list(FORMS),
+        "phone_desk_enabled": slug == os.environ.get("VOTEL_WORKSPACE_SLUG"),
+    }
     if can_see_development:
         context["board"] = IssueView.objects.filter(
             project=development, name="Product board", access=1, archived_at__isnull=True
         ).first()
     if section == "overview":
-        open_deals = deals.exclude(stage__in=[Deal.Stage.WON, Deal.Stage.LOST])
+        open_deals = deals.filter(account__is_test=False).exclude(stage__in=[Deal.Stage.WON, Deal.Stage.LOST])
+        real_orders = orders.filter(account__is_test=False)
+        live_work = deliveries.filter(account__is_test=False).exclude(stage=Delivery.Stage.LIVE)
         context.update(
-            current_clients=clients.exclude(relationship=Account.Relationship.FORMER).count(),
+            current_clients=clients.filter(is_test=False).exclude(relationship=Account.Relationship.FORMER).count(),
             product_count=products.count(),
             pipeline=open_deals.aggregate(value=Sum("value_usd"))["value"] or 0,
-            won=deals.filter(stage=Deal.Stage.WON).aggregate(value=Sum("value_usd"))["value"] or 0,
+            won=deals.filter(account__is_test=False, stage=Deal.Stage.WON).aggregate(value=Sum("value_usd"))["value"]
+            or 0,
+            paid=real_orders.filter(status=Order.Status.PAID, currency="usd").aggregate(value=Sum("amount"))["value"]
+            or 0,
             stages=[(name, deals.filter(stage=key).order_by("follow_up", "pk")) for key, name in Deal.Stage.choices],
             followups=open_deals.filter(follow_up__lte=today).order_by("follow_up"),
             tasks=activities.filter(completed=False, due__lte=today).order_by("due"),
+            blocked=live_work.exclude(blocked_on="").order_by("promised_on"),
+            overdue_work=live_work.filter(promised_on__lt=today).order_by("promised_on"),
+            upsells=deliveries.filter(account__is_test=False, upsell_due__lte=today).order_by("upsell_due"),
         )
     else:
         if section not in FORMS:
@@ -87,13 +118,16 @@ def desk(request, slug, section="overview", pk=None, edit=False):
             "accounts": accounts,
             "contacts": Contact.objects.filter(account__in=accounts).select_related("account"),
             "deals": deals.prefetch_related("products"),
+            "orders": orders.prefetch_related("lines__product"),
+            "deliveries": deliveries,
+            "deliverables": deliverables,
             "activities": activities,
         }[section]
         if edit:
             if pk and request.method == "POST":
                 records = records.select_for_update(of=("self",))
             instance = get_object_or_404(records, pk=pk) if pk else form_class.Meta.model()
-            prior_stage = instance.stage if section == "deals" and pk else None
+            prior_stage = instance.stage if section in ("deals", "deliveries") and pk else None
             if section in ("clients", "products", "accounts"):
                 instance.project_id = project.pk
             extra = {}
@@ -118,11 +152,39 @@ def desk(request, slug, section="overview", pk=None, edit=False):
             # Moving a contact or deal would invalidate existing dependent links.
             if pk and "account" in form.fields:
                 form.fields["account"].disabled = True
-            if request.method == "POST" and form.is_valid():
+            lines = None
+            if section == "orders":
+                lines = OrderLineFormSet(
+                    request.POST if request.method == "POST" else None,
+                    instance=instance,
+                    form_kwargs={"project_id": project.pk},
+                )
+                context["lines"] = lines
+            if request.method == "POST" and form.is_valid() and (lines is None or lines.is_valid()):
                 try:
                     with transaction.atomic():
                         saved = form.save()
+                        if lines is not None:
+                            lines.instance = saved
+                            lines.save()
+                        if section == "deliveries" and saved.stage != prior_stage:
+                            if saved.stage == Delivery.Stage.LIVE and saved.live_on:
+                                accounts.filter(
+                                    pk=saved.account_id, relationship=Account.Relationship.ONBOARDING
+                                ).update(relationship=Account.Relationship.ACTIVE)
+                                if not saved.upsell_due:
+                                    saved.upsell_due = saved.live_on + UPSELL_AFTER
+                                    saved.save(update_fields=["upsell_due"])
+                                Activity.objects.create(
+                                    account=saved.account,
+                                    owner=saved.owner,
+                                    kind="Task",
+                                    subject=f"Review {saved.name} for an upsell",
+                                    due=saved.upsell_due,
+                                    notes="Opened automatically when the delivery went live.",
+                                )
                         if section == "deals" and saved.stage != prior_stage:
+                            Deal.objects.filter(pk=saved.pk).update(stage_changed_on=today)
                             Activity.objects.create(
                                 account=saved.account,
                                 deal=saved,
@@ -138,12 +200,39 @@ def desk(request, slug, section="overview", pk=None, edit=False):
                                     pk=saved.account_id,
                                     relationship__in=[Account.Relationship.PROSPECT, Account.Relationship.FORMER],
                                 ).update(relationship=Account.Relationship.ONBOARDING)
+                                order = Order.objects.create(
+                                    account=saved.account,
+                                    deal=saved,
+                                    name=saved.name,
+                                    kind=Order.Kind.UPSELL
+                                    if orders.filter(account_id=saved.account_id).exists()
+                                    else Order.Kind.NEW,
+                                    amount=saved.value_usd,
+                                    ordered_on=today,
+                                    notes=saved.outcome_notes,
+                                )
+                                OrderLine.objects.bulk_create(
+                                    OrderLine(
+                                        order=order,
+                                        product=product,
+                                        quantity=1,
+                                        unit_price=product.price_usd or 0,
+                                    )
+                                    for product in saved.products.all()
+                                )
+                                Delivery.objects.create(
+                                    account=saved.account,
+                                    order=order,
+                                    name=saved.name,
+                                    owner=saved.owner,
+                                    notes=saved.outcome_notes,
+                                )
                                 Activity.objects.create(
                                     account=saved.account,
                                     deal=saved,
                                     owner=saved.owner,
                                     kind="Task",
-                                    subject="Hand off the closed deal to delivery",
+                                    subject="Send the intake pack and start delivery",
                                     due=today,
                                     notes=saved.outcome_notes,
                                 )
@@ -174,6 +263,10 @@ def desk(request, slug, section="overview", pk=None, edit=False):
                     context["module"] = Module.objects.filter(
                         pk=instance.development_module_id, project=development
                     ).first()
+            if pk and section == "orders":
+                context["related"] = [("deliveries", instance.deliveries.all())]
+            if pk and section == "deliveries":
+                context["related"] = [("deliverables", instance.deliverables.all())]
             if pk and section in ("clients", "accounts"):
                 context["related"] = [
                     (
@@ -184,6 +277,8 @@ def desk(request, slug, section="overview", pk=None, edit=False):
                     ),
                     ("contacts", instance.contacts.all()),
                     ("deals", instance.deals.all()),
+                    ("orders", instance.orders.all()),
+                    ("deliveries", instance.deliveries.all()),
                     ("activities", instance.activities.order_by("-due", "-pk")),
                 ]
         else:

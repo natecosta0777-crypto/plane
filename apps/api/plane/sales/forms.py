@@ -4,7 +4,7 @@
 
 from django import forms
 
-from .models import Account, Activity, Contact, Deal, Product
+from .models import Account, Activity, Contact, Deal, Deliverable, Delivery, Order, OrderLine, Product
 
 
 class ScopedForm(forms.ModelForm):
@@ -15,7 +15,7 @@ class ScopedForm(forms.ModelForm):
                 self.fields[name].queryset = Product.objects.filter(project_id=project_id)
         if "account" in self.fields:
             self.fields["account"].queryset = Account.objects.filter(project_id=project_id)
-        for name, model in (("contact", Contact), ("deal", Deal)):
+        for name, model in (("contact", Contact), ("deal", Deal), ("order", Order), ("delivery", Delivery)):
             if name in self.fields:
                 self.fields[name].queryset = model.objects.filter(account__project_id=project_id).select_related(
                     "account"
@@ -32,7 +32,7 @@ class ScopedForm(forms.ModelForm):
     def clean(self):
         data = super().clean()
         account = data.get("account")
-        for name in ("contact", "deal"):
+        for name in ("contact", "deal", "order"):
             linked = data.get(name)
             if linked and account and linked.account_id != account.pk:
                 self.add_error(name, "Choose a record belonging to the selected account.")
@@ -49,7 +49,7 @@ class ProductForm(ScopedForm):
 
     class Meta:
         model = Product
-        fields = ["name", "status", "description", "development_module"]
+        fields = ["name", "sku", "status", "price_usd", "billing", "checkout_url", "description", "development_module"]
 
 
 class AccountForm(ScopedForm):
@@ -69,7 +69,7 @@ class AccountForm(ScopedForm):
 
     class Meta:
         model = Account
-        fields = ["name", "relationship", "website", "source", "existing_products", "notes"]
+        fields = ["name", "relationship", "website", "source", "existing_products", "notes", "is_test"]
 
 
 class ContactForm(ScopedForm):
@@ -119,3 +119,76 @@ class ActivityForm(ScopedForm):
     class Meta:
         model = Activity
         fields = ["account", "deal", "kind", "subject", "owner", "due", "completed", "notes"]
+
+
+class OrderForm(ScopedForm):
+    class Meta:
+        model = Order
+        fields = [
+            "name",
+            "account",
+            "deal",
+            "kind",
+            "status",
+            "amount",
+            "currency",
+            "ordered_on",
+            "paid_on",
+            "reference",
+            "notes",
+        ]
+
+    def clean(self):
+        data = super().clean()
+        if data.get("status") == Order.Status.PAID and not data.get("paid_on"):
+            self.add_error("paid_on", "Record the date a paid order was settled.")
+        return data
+
+
+class OrderLineForm(forms.ModelForm):
+    def __init__(self, *args, project_id=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        if project_id is not None:
+            self.fields["product"].queryset = Product.objects.filter(project_id=project_id)
+
+    class Meta:
+        model = OrderLine
+        fields = ["product", "quantity", "unit_price"]
+
+
+OrderLineFormSet = forms.inlineformset_factory(Order, OrderLine, form=OrderLineForm, extra=3, can_delete=True)
+
+
+class DeliveryForm(ScopedForm):
+    class Meta:
+        model = Delivery
+        fields = [
+            "name",
+            "account",
+            "order",
+            "owner",
+            "stage",
+            "blocked_on",
+            "promised_on",
+            "live_on",
+            "revisions",
+            "notes",
+        ]
+
+    def clean(self):
+        data = super().clean()
+        if data.get("stage") == Delivery.Stage.LIVE and not data.get("live_on"):
+            self.add_error("live_on", "Record the date this went live.")
+        return data
+
+
+class DeliverableForm(ScopedForm):
+    class Meta:
+        model = Deliverable
+        fields = ["delivery", "name", "status", "url", "approved_by", "approved_on"]
+
+    def clean(self):
+        data = super().clean()
+        if data.get("status") == Deliverable.Status.DELIVERED and not data.get("approved_by"):
+            self.add_error("approved_by", "Record who signed this off before marking it delivered.")
+        return data
