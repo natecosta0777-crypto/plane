@@ -55,9 +55,9 @@ def test_winning_a_deal_creates_the_order_the_lines_and_the_delivery(desk, clien
 
     order = Order.objects.get(deal=deal)
     assert order.kind == Order.Kind.NEW
-    assert order.amount_usd == 1500
+    assert order.amount == 1500 and order.currency == "usd"
     line = OrderLine.objects.get(order=order)
-    assert line.product == product and line.unit_price_usd == 1500
+    assert line.product == product and line.unit_price == 1500
 
     delivery = Delivery.objects.get(order=order)
     assert delivery.stage == Delivery.Stage.INTAKE_SENT

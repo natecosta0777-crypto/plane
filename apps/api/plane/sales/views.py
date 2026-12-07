@@ -78,7 +78,12 @@ def desk(request, slug, section="overview", pk=None, edit=False):
         development is not None and accessible_members(development).filter(member=request.user).exists()
     )
     today = timezone.localdate()
-    context = {"slug": slug, "section": section, "sections": list(FORMS), "phone_desk_enabled": slug == os.environ.get("VOTEL_WORKSPACE_SLUG")}
+    context = {
+        "slug": slug,
+        "section": section,
+        "sections": list(FORMS),
+        "phone_desk_enabled": slug == os.environ.get("VOTEL_WORKSPACE_SLUG"),
+    }
     if can_see_development:
         context["board"] = IssueView.objects.filter(
             project=development, name="Product board", access=1, archived_at__isnull=True
@@ -93,7 +98,8 @@ def desk(request, slug, section="overview", pk=None, edit=False):
             pipeline=open_deals.aggregate(value=Sum("value_usd"))["value"] or 0,
             won=deals.filter(account__is_test=False, stage=Deal.Stage.WON).aggregate(value=Sum("value_usd"))["value"]
             or 0,
-            paid=real_orders.filter(status=Order.Status.PAID).aggregate(value=Sum("amount_usd"))["value"] or 0,
+            paid=real_orders.filter(status=Order.Status.PAID, currency="usd").aggregate(value=Sum("amount"))["value"]
+            or 0,
             stages=[(name, deals.filter(stage=key).order_by("follow_up", "pk")) for key, name in Deal.Stage.choices],
             followups=open_deals.filter(follow_up__lte=today).order_by("follow_up"),
             tasks=activities.filter(completed=False, due__lte=today).order_by("due"),
@@ -201,7 +207,7 @@ def desk(request, slug, section="overview", pk=None, edit=False):
                                     kind=Order.Kind.UPSELL
                                     if orders.filter(account_id=saved.account_id).exists()
                                     else Order.Kind.NEW,
-                                    amount_usd=saved.value_usd,
+                                    amount=saved.value_usd,
                                     ordered_on=today,
                                     notes=saved.outcome_notes,
                                 )
@@ -210,7 +216,7 @@ def desk(request, slug, section="overview", pk=None, edit=False):
                                         order=order,
                                         product=product,
                                         quantity=1,
-                                        unit_price_usd=product.price_usd or 0,
+                                        unit_price=product.price_usd or 0,
                                     )
                                     for product in saved.products.all()
                                 )
