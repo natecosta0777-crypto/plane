@@ -39,3 +39,33 @@ The Votel service uses two endpoints under `/api/sales-desk/votel/`.
 - Availability also accepts a JSON `POST` with `{"call_id": "..."}`. Use this when the query editor cannot URL-encode the provider ID. In the Votel variable picker select **Steps → Trigger (Inbound Call) → call_id** for routing and **Steps → Trigger (Call Ended) → call_id** for intake. Compare both values on the same test call before activation.
 - `POST calls/` with the intake bearer credential takes one final JSON report per inbound call. Supply the provider's `call_id`, an `outcome` of `qualified`, `incomplete`, `transferred`, `missed` or `non_sales`, and any collected `name`, `company`, `phone`, `email`, `service`, `need`, `role`, `timeline`, `budget`, `callback_time`, `summary` and boolean `follow_up`. Send unknown strings as empty. A successful first write returns 201; replay returns 200 with the original activity ID. Retry transient errors with the same ID.
 - An assigned rep with private Sales Desk membership owns the call. When there is no active assigned rep, the private project lead or an active project member owns it. Confirmed qualification with contact details and requested follow-up creates a contact, deal and follow-up task. Missed or incomplete calls without permission for follow-up generate an internal review task. Report the final call once intake data is available. Use the stable provider call ID across the availability lookup and the final report.
+
+
+## Inbound leads, events and payments
+
+Three more endpoints let an upstream system write into the desk. All three are
+idempotent: send the same thing twice and it is recorded once.
+
+Leads and events use the same `VOTEL_INTAKE_TOKEN` bearer credential as the call
+intake. Payments are authenticated by Stripe's own signature instead, so set
+`STRIPE_WEBHOOK_SECRET` to the signing secret of the webhook endpoint you create
+in Stripe. Without it the payment endpoint returns 503 and records nothing.
+
+- `POST votel/leads/` takes one new lead: a required `external_id` and `source`,
+  plus any of `name`, `company`, `email`, `phone`, `role`, `service`, `tag`,
+  `owner` and `notes`. A lead needs an email or a phone number, or it is
+  rejected: there would be no way to answer it. The account is matched on a
+  known contact's email before a new one is created by name, and the contact is
+  matched on phone first, then email, never on name. A first write returns 201
+  with the deal id; a replay returns 200 and the original id.
+- `POST votel/events/` moves an existing deal and logs what happened. Send the
+  deal's `external_id`, an `event_id` unique to that event, and any of `tag`,
+  `kind`, `subject` and `notes`. The tag sets the stage and is kept verbatim on
+  the deal, so the reason behind a stage survives the mapping. A deal only ever
+  moves forward, and a won or lost deal is never reopened by a late event.
+- `POST payments/stripe/` records a payment against an order. Point a Stripe
+  webhook at it for `checkout.session.completed`, `invoice.paid`,
+  `invoice.payment_failed` and `charge.refunded`; anything else is acknowledged
+  and ignored. A payment with no matching order creates one, attributed to the
+  customer's email, and marked an upsell when that account has paid before.
+  Signatures older than five minutes are refused.
