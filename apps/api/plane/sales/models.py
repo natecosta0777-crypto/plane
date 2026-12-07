@@ -147,6 +147,18 @@ class Activity(models.Model):
     completed = models.BooleanField(default=False)
     notes = models.TextField(blank=True)
     created_on = models.DateField(auto_now_add=True, null=True)
+    external_event_id = models.CharField(
+        max_length=120, blank=True, help_text="Identifier of the upstream event that created this record."
+    )
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["external_event_id"],
+                condition=~models.Q(external_event_id=""),
+                name="sales_activity_external_event",
+            )
+        ]
 
     def __str__(self):
         return self.subject
@@ -190,11 +202,15 @@ class Order(models.Model):
     name = models.CharField(max_length=200)
     kind = models.CharField(max_length=7, choices=Kind.choices, default=Kind.NEW)
     status = models.CharField(max_length=8, choices=Status.choices, default=Status.DRAFT)
-    amount_usd = models.DecimalField(max_digits=14, decimal_places=2, validators=[MinValueValidator(0)])
+    amount = models.DecimalField(max_digits=14, decimal_places=2, validators=[MinValueValidator(0)])
+    currency = models.CharField(max_length=3, default="usd", help_text="ISO code of the amount, lowercase.")
     ordered_on = models.DateField()
     paid_on = models.DateField(blank=True, null=True)
     reference = models.CharField(
         max_length=120, blank=True, help_text="Payment or invoice reference from the provider."
+    )
+    subscription_ref = models.CharField(
+        max_length=120, blank=True, help_text="Recurring plan this order belongs to. Repeat charges are renewals."
     )
     notes = models.TextField(blank=True)
 
@@ -214,7 +230,7 @@ class OrderLine(models.Model):
     order = models.ForeignKey(Order, on_delete=models.CASCADE, related_name="lines")
     product = models.ForeignKey(Product, on_delete=models.PROTECT, related_name="order_lines")
     quantity = models.PositiveIntegerField(default=1, validators=[MinValueValidator(1)])
-    unit_price_usd = models.DecimalField(max_digits=14, decimal_places=2, validators=[MinValueValidator(0)])
+    unit_price = models.DecimalField(max_digits=14, decimal_places=2, validators=[MinValueValidator(0)])
 
     class Meta:
         ordering = ["pk"]

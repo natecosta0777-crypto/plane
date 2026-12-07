@@ -91,6 +91,23 @@ class Migration(migrations.Migration):
             name="created_on",
             field=models.DateField(auto_now_add=True, null=True),
         ),
+        migrations.AddField(
+            model_name="activity",
+            name="external_event_id",
+            field=models.CharField(
+                blank=True,
+                help_text="Identifier of the upstream event that created this record.",
+                max_length=120,
+            ),
+        ),
+        migrations.AddConstraint(
+            model_name="activity",
+            constraint=models.UniqueConstraint(
+                condition=models.Q(("external_event_id", ""), _negated=True),
+                fields=("external_event_id",),
+                name="sales_activity_external_event",
+            ),
+        ),
         migrations.CreateModel(
             name="Order",
             fields=[
@@ -119,10 +136,14 @@ class Migration(migrations.Migration):
                     ),
                 ),
                 (
-                    "amount_usd",
+                    "amount",
                     models.DecimalField(
                         decimal_places=2, max_digits=14, validators=[django.core.validators.MinValueValidator(0)]
                     ),
+                ),
+                (
+                    "currency",
+                    models.CharField(default="usd", help_text="ISO code of the amount, lowercase.", max_length=3),
                 ),
                 ("ordered_on", models.DateField()),
                 ("paid_on", models.DateField(blank=True, null=True)),
@@ -130,6 +151,14 @@ class Migration(migrations.Migration):
                     "reference",
                     models.CharField(
                         blank=True, help_text="Payment or invoice reference from the provider.", max_length=120
+                    ),
+                ),
+                (
+                    "subscription_ref",
+                    models.CharField(
+                        blank=True,
+                        help_text="Recurring plan this order belongs to. Repeat charges are renewals.",
+                        max_length=120,
                     ),
                 ),
                 ("notes", models.TextField(blank=True)),
@@ -169,7 +198,7 @@ class Migration(migrations.Migration):
                     models.PositiveIntegerField(default=1, validators=[django.core.validators.MinValueValidator(1)]),
                 ),
                 (
-                    "unit_price_usd",
+                    "unit_price",
                     models.DecimalField(
                         decimal_places=2, max_digits=14, validators=[django.core.validators.MinValueValidator(0)]
                     ),

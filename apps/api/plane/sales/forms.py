@@ -130,7 +130,8 @@ class OrderForm(ScopedForm):
             "deal",
             "kind",
             "status",
-            "amount_usd",
+            "amount",
+            "currency",
             "ordered_on",
             "paid_on",
             "reference",
@@ -152,7 +153,7 @@ class OrderLineForm(forms.ModelForm):
 
     class Meta:
         model = OrderLine
-        fields = ["product", "quantity", "unit_price_usd"]
+        fields = ["product", "quantity", "unit_price"]
 
 
 OrderLineFormSet = forms.inlineformset_factory(Order, OrderLine, form=OrderLineForm, extra=3, can_delete=True)
