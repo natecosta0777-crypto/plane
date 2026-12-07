@@ -18,7 +18,7 @@ from decimal import Decimal, InvalidOperation
 from secrets import compare_digest
 
 from django import forms
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.http import JsonResponse
 from django.utils import timezone
 from django.views.decorators.cache import never_cache
@@ -94,10 +94,14 @@ def find_or_create_account(project, company, source, email=""):
         contact = Contact.objects.filter(account__project=project, email__iexact=email).order_by("pk").first()
         if contact:
             return contact.account
-    name = (company or "").strip() or (email.split("@")[0] if email else "")
+    name = " ".join((company or "").split()).rstrip(" .,") or (email.split("@")[0] if email else "")
     if not name:
         return None
-    account, _ = Account.objects.get_or_create(project=project, name=name[:200], defaults={"source": source[:120]})
+    name = name[:200]
+    existing = Account.objects.filter(project=project, name__iexact=name).order_by("pk").first()
+    if existing:
+        return existing
+    account, _ = Account.objects.get_or_create(project=project, name=name, defaults={"source": source[:120]})
     return account
 
 
@@ -226,8 +230,7 @@ def receive_event(request):
     if deal is None:
         return JsonResponse({"error": "No deal with that external_id"}, status=404)
 
-    marker = f"[event {data['event_id']}]"
-    if Activity.objects.filter(deal=deal, notes__contains=marker).exists():
+    if Activity.objects.filter(external_event_id=data["event_id"]).exists():
         return JsonResponse({"saved": True, "deal_id": deal.pk, "replay": True})
 
     today = timezone.localdate()
@@ -248,7 +251,8 @@ def receive_event(request):
         due=today,
         completed=bool(data["kind"]),
         subject=(data["subject"] or f"Update from upstream · {data['tag'] or 'no tag'}")[:200],
-        notes=f"{data['notes']}\n{marker}".strip(),
+        notes=data["notes"],
+        external_event_id=data["event_id"],
     )
     return JsonResponse({"saved": True, "deal_id": deal.pk, "stage": deal.stage, "moved": moved})
 
@@ -274,6 +278,14 @@ def money(amount):
         return (Decimal(int(amount)) / 100).quantize(Decimal("0.01"))
     except (TypeError, ValueError, InvalidOperation):
         return None
+
+
+def order_kind(account, subscription):
+    """A repeat charge on a plan is a renewal; a fresh purchase by a paying client is an upsell."""
+    paid = Order.objects.filter(account=account, status=Order.Status.PAID)
+    if subscription and paid.filter(subscription_ref=subscription).exists():
+        return Order.Kind.RENEWAL
+    return Order.Kind.UPSELL if paid.exists() else Order.Kind.NEW
 
 
 PAID_EVENTS = {"checkout.session.completed", "invoice.paid", "invoice.payment_succeeded"}
@@ -306,6 +318,10 @@ def receive_payment(request):
     obj = (payload.get("data") or {}).get("object") or {}
     if not isinstance(obj, dict):
         return JsonResponse({"error": "Unexpected payload"}, status=400)
+    # Stripe sends test-mode events to the same endpoint. Acknowledge them so the
+    # dashboard shows a healthy webhook, but never let one become real revenue.
+    if not payload.get("livemode", False):
+        return JsonResponse({"ignored": event, "reason": "test mode"})
     if event not in PAID_EVENTS | FAILED_EVENTS | REFUND_EVENTS:
         return JsonResponse({"ignored": event})
 
@@ -330,19 +346,27 @@ def receive_payment(request):
         account = find_or_create_account(project, (obj.get("customer_details") or {}).get("name", ""), "Stripe", email)
         if account is None:
             return JsonResponse({"error": "Payment has no customer to attribute"}, status=400)
-        order = Order.objects.create(
+        subscription = str(obj.get("subscription") or "")[:120]
+        order = Order(
             account=account,
             name=f"Stripe payment {reference}"[:200],
-            kind=Order.Kind.UPSELL
-            if Order.objects.filter(account=account, status=Order.Status.PAID).exists()
-            else Order.Kind.NEW,
+            kind=order_kind(account, subscription),
             status=Order.Status.PAID,
-            amount_usd=amount,
+            amount=amount,
+            currency=str(obj.get("currency") or "usd")[:3].lower(),
             ordered_on=today,
             paid_on=today,
             reference=reference,
+            subscription_ref=subscription,
             notes=f"Created from Stripe event {payload.get('id', '')}",
         )
+        try:
+            with transaction.atomic():
+                order.save()
+        except IntegrityError:
+            # Two deliveries of the same event raced each other; the first one won.
+            existing = Order.objects.filter(account__project=project, reference=reference).first()
+            return JsonResponse({"saved": True, "order_id": existing.pk if existing else None, "replay": True})
         return JsonResponse({"saved": True, "order_id": order.pk, "created": True}, status=201)
 
     if event in PAID_EVENTS:

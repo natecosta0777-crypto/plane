@@ -32,8 +32,8 @@ def send(client, name, body):
     return client.post(reverse(name), json.dumps(body), **AUTH)
 
 
-def stripe_post(client, event, obj, signed=True, stamp=None):
-    body = json.dumps({"id": "evt_1", "type": event, "data": {"object": obj}})
+def stripe_post(client, event, obj, signed=True, stamp=None, livemode=True, event_id="evt_1"):
+    body = json.dumps({"id": event_id, "type": event, "livemode": livemode, "data": {"object": obj}})
     stamp = stamp or str(int(time.time()))
     digest = hmac.new(SECRET.encode(), f"{stamp}.".encode() + body.encode(), hashlib.sha256).hexdigest()
     header = f"t={stamp},v1={digest if signed else 'deadbeef'}"
@@ -116,7 +116,7 @@ def test_a_paid_checkout_creates_the_order(desk, client):
     )
     assert response.status_code == 201
     order = Order.objects.get(reference="cs_3")
-    assert str(order.amount_usd) == "297.00"
+    assert str(order.amount) == "297.00" and order.currency == "usd"
     assert order.status == Order.Status.PAID and order.kind == Order.Kind.NEW
     assert order.account.name == "Tree Co"
 
@@ -144,6 +144,46 @@ def test_a_refund_marks_the_existing_order(desk, client):
     stripe_post(client, "checkout.session.completed", obj)
     stripe_post(client, "charge.refunded", {"id": "ch_1"})
     assert Order.objects.get(reference="ch_1").status == Order.Status.REFUNDED
+
+
+def test_a_test_mode_payment_never_becomes_revenue(desk, client):
+    response = stripe_post(
+        client,
+        "checkout.session.completed",
+        {"id": "cs_test", "amount_total": 99900, "customer_details": {"email": "t@t.test", "name": "Test Co"}},
+        livemode=False,
+    )
+    assert response.status_code == 200
+    assert response.json()["reason"] == "test mode"
+    assert Order.objects.count() == 0
+
+
+def test_a_repeat_charge_on_a_plan_is_a_renewal_not_an_upsell(desk, client):
+    details = {"email": "r@retainer.test", "name": "Retainer Co"}
+    for ref, event_id in (("in_1", "evt_a"), ("in_2", "evt_b"), ("in_3", "evt_c")):
+        stripe_post(
+            client,
+            "invoice.paid",
+            {"id": ref, "amount_paid": 50000, "subscription": "sub_1", "customer_details": details},
+            event_id=event_id,
+        )
+    kinds = list(Order.objects.order_by("pk").values_list("kind", flat=True))
+    assert kinds == [Order.Kind.NEW, Order.Kind.RENEWAL, Order.Kind.RENEWAL]
+
+
+def test_a_payment_in_another_currency_is_not_recorded_as_dollars(desk, client):
+    stripe_post(
+        client,
+        "checkout.session.completed",
+        {
+            "id": "cs_cad",
+            "amount_total": 10000,
+            "currency": "cad",
+            "customer_details": {"email": "c@cad.test", "name": "Cad Co"},
+        },
+    )
+    order = Order.objects.get(reference="cs_cad")
+    assert order.currency == "cad" and str(order.amount) == "100.00"
 
 
 def test_an_unrelated_stripe_event_is_ignored(desk, client):
@@ -178,3 +218,21 @@ def test_a_closed_deal_is_never_reopened_by_a_late_event(desk, client):
 def test_an_event_for_an_unknown_deal_is_a_404(desk, client):
     response = send(client, "votel-events", {"external_id": "nope", "event_id": "e"})
     assert response.status_code == 404
+
+
+def test_a_company_name_that_differs_only_in_punctuation_reuses_the_account(desk, client):
+    send(client, "votel-leads", {"external_id": "n-1", "source": "form", "company": "Tree Co", "email": "a@t.test"})
+    send(client, "votel-leads", {"external_id": "n-2", "source": "form", "company": "tree co.", "email": "b@t.test"})
+    assert Account.objects.filter(project=desk).count() == 1
+
+
+def test_an_event_id_is_unique_across_the_desk(desk, client):
+    for external_id in ("u-1", "u-2"):
+        send(
+            client,
+            "votel-leads",
+            {"external_id": external_id, "source": "form", "company": external_id, "email": f"{external_id}@u.test"},
+        )
+    send(client, "votel-events", {"external_id": "u-1", "event_id": "shared", "tag": "booked"})
+    second = send(client, "votel-events", {"external_id": "u-2", "event_id": "shared", "tag": "booked"})
+    assert second.json()["replay"] is True

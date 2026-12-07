@@ -67,5 +67,14 @@ in Stripe. Without it the payment endpoint returns 503 and records nothing.
   webhook at it for `checkout.session.completed`, `invoice.paid`,
   `invoice.payment_failed` and `charge.refunded`; anything else is acknowledged
   and ignored. A payment with no matching order creates one, attributed to the
-  customer's email, and marked an upsell when that account has paid before.
-  Signatures older than five minutes are refused.
+  customer's email, in the currency Stripe reports. Signatures older than five
+  minutes are refused.
+
+  Test-mode events are acknowledged and discarded, so the Stripe dashboard shows
+  a healthy endpoint while nothing a test payment does can reach the revenue
+  figures. Switch the webhook to live mode when real money starts moving.
+
+  A charge against a subscription the account has already paid on is recorded as
+  a renewal; a fresh purchase by an account that has paid before is an upsell;
+  anything else is new business. Without that distinction a monthly retainer
+  would be counted as an upsell every month.
